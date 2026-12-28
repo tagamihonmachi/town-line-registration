@@ -18,7 +18,7 @@ const MAX_BODY_LENGTH = 5000;
 
 const AGE_OPTIONS = ['20代以下', '30代', '40代', '50代', '60代', '70代以上'];
 // フォームから送られるキーと、スプレッドシートの列見出しの対応
-const HOUSEHOLD_OPTIONS = { preschool: '未就学児', elementary: '小学生', juniorHigh: '中学生', senior: '65歳以上' };
+const HOUSEHOLD_OPTIONS = { preschool: '未就学児', elementary: '小学生', juniorHigh: '中学生', senior: '65歳以上', senior80: '80歳以上' };
 // 「所属」は現在フォームから外している。戻すときは { kodomokai: '子ども会', yakuin: '町会役員' } のように指定する
 const GROUP_OPTIONS = {};
 
@@ -55,6 +55,13 @@ function setup() {
   getChannelId_();
   UrlFetchApp.fetch(VERIFY_URL, { method: 'post', payload: {}, muteHttpExceptions: true });
   const sheet = getSheet_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    ensureSenior80Column_(sheet);
+  } finally {
+    lock.releaseLock();
+  }
   console.log('準備ができました。保存先: ' + sheet.getParent().getUrl());
 }
 
@@ -156,6 +163,20 @@ function getSheet_() {
 }
 
 /**
+ * 「80歳以上」を追加する前に作られたシートに、「65歳以上」の右へ列を1つ挿入する。
+ * 回答は列の並び順で書き込むため、登録の前に必ず呼ぶ。スクリプトロックを取った状態で使うこと。
+ */
+function ensureSenior80Column_(sheet) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  if (headers.indexOf(HOUSEHOLD_OPTIONS.senior80) !== -1) return;
+  const seniorColumn = headers.indexOf(HOUSEHOLD_OPTIONS.senior) + 1;
+  if (seniorColumn === 0) throw new Error('見出し「' + HOUSEHOLD_OPTIONS.senior + '」の列が見つかりません。');
+  sheet.insertColumnAfter(seniorColumn);
+  sheet.getRange(1, seniorColumn + 1).setValue(HOUSEHOLD_OPTIONS.senior80);
+  SpreadsheetApp.flush();
+}
+
+/**
  * LINEユーザーIDの登録内容を、フォームの選択肢の形で返す。未登録なら null。
  * @return {?{age: string, han: string, household: string[]}}
  */
@@ -188,6 +209,7 @@ function saveRegistration_(userId, answers) {
   if (!lock.tryLock(20000)) throw appError_('BUSY', 'ただいま混み合っています。少し待ってからもう一度お試しください。');
   try {
     const sheet = getSheet_();
+    ensureSenior80Column_(sheet);
     const now = new Date();
     const mark = function (selected, options) {
       return Object.keys(options).map(function (key) { return selected.indexOf(key) === -1 ? '' : CHECK_MARK; });
